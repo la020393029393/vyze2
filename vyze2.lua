@@ -1875,120 +1875,242 @@ function resetProgressBar()
     if progressPct then progressPct.Text = "0%" end
     if progressFill then progressFill.Size = UDim2.new(0, 0, 1, 0) end
 end
-TP_DOWN_OFFSET = 0.1
+do
+-- TP DOWN / AUTO TP DOWN: logica Violettecc (terreno reale + offset rig)
+if _G._VioletteccTPDownRuntime and _G._VioletteccTPDownRuntime.Destroy then
+    pcall(_G._VioletteccTPDownRuntime.Destroy)
+end
+
+local _tpDownConnections = {}
+local function _tpDownConnect(signal, handler)
+    local connection = signal:Connect(handler)
+    _tpDownConnections[#_tpDownConnections + 1] = connection
+    return connection
+end
+
+local TP_DOWN_FALLBACK_Y = -7.00
+local TP_DOWN_MAX_DISTANCE = 4000
+local TP_DOWN_MAX_STEPS = 12
+
+local TP_DOWN_EXCLUDE_FILTER = (function()
+    local ok, value = pcall(function() return Enum.RaycastFilterType.Exclude end)
+    if ok and value then return value end
+    local ok2, value2 = pcall(function() return Enum.RaycastFilterType.Blacklist end)
+    if ok2 then return value2 end
+    return nil
+end)()
+
 _G._VynxTPDownMode = (_G._VynxTPDownMode == "half") and "half" or "full"
 if _G._VynxAutoTPDownEnabled == nil then _G._VynxAutoTPDownEnabled = false end
 _G._VynxAutoTPDownHeightTrigger = tonumber(_G._VynxAutoTPDownHeightTrigger) or 20
 
-local function _tpIsCarryingBrainrot(char)
-    if not char then return false end
-    if LP:GetAttribute("Stealing") == true or char:GetAttribute("Stealing") == true then
-        return true
-    end
-    for _, child in ipairs(char:GetChildren()) do
-        if child:IsA("Tool") then
-            local n = child.Name:lower()
-            if not (n:find("bat") or n:find("slap")) then return true end
-        end
-    end
-    return false
-end
+local function _tpDownStandOffset(hum, hrp)
+    local half = 1
+    pcall(function() half = hrp.Size.Y * 0.5 end)
+    if half <= 0 then half = 1 end
 
-local function _runTPDownHalf()
+    local offset = half * 3
     pcall(function()
-        local c = LP.Character
-        if not c then return end
-        local hrp = c:FindFirstChild("HumanoidRootPart")
-        if not hrp then return end
-        local hum = c:FindFirstChildOfClass("Humanoid")
-        if not hum then return end
-        local rp = _RayParams_new()
-        rp.FilterDescendantsInstances = {c}
-        rp.FilterType = Enum.RaycastFilterType.Exclude
-        local hit = workspace:Raycast(hrp.Position, _V3new(0, -500, 0), rp)
-        if hit then
-            hrp.AssemblyLinearVelocity = _V3zero
-            hrp.AssemblyAngularVelocity = _V3zero
-            local hh = hum.HipHeight or 2
-            local hy = hrp.Size.Y / 2
-            hrp.CFrame = _CFnew(hit.Position.X, hit.Position.Y + hh + hy + (TP_DOWN_OFFSET or 0.1), hit.Position.Z)
-            hrp.AssemblyLinearVelocity = _V3zero
+        if hum and hum.RigType == Enum.HumanoidRigType.R6 then
+            offset = half * 3
+        elseif hum then
+            offset = half + (hum.HipHeight or (half * 2))
         end
     end)
+
+    if offset ~= offset or offset < 1 or offset > 12 then
+        offset = half * 3
+    end
+    return offset + 0.15
 end
 
-local function _runTPDownFull()
+local function _tpDownRaycast(fromY, x, z, filter)
+    local params = RaycastParams.new()
+    params.FilterDescendantsInstances = filter
+    if TP_DOWN_EXCLUDE_FILTER then params.FilterType = TP_DOWN_EXCLUDE_FILTER end
+    params.IgnoreWater = true
+    pcall(function() params.RespectCanCollide = true end)
+
+    local result
     pcall(function()
-        local c = LP.Character
-        if not c then return end
-        local hrp = c:FindFirstChild("HumanoidRootPart")
-        if not hrp then return end
-        local _, yaw = hrp.CFrame:ToEulerAnglesYXZ()
-        hrp.CFrame = _CFnew(hrp.Position.X, -7.00, hrp.Position.Z) * CFrame.Angles(0, yaw, 0)
-        hrp.AssemblyLinearVelocity = _V3zero
+        result = workspace:Raycast(
+            Vector3.new(x, fromY, z),
+            Vector3.new(0, -TP_DOWN_MAX_DISTANCE, 0),
+            params
+        )
     end)
+    return result
+end
+
+local function _tpDownGetGroundY(char, hrp, hum)
+    char = char or LP.Character
+    if not char then return nil end
+    hrp = hrp or char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return nil end
+    hum = hum or char:FindFirstChildOfClass("Humanoid")
+
+    local filter = {char}
+    pcall(function()
+        for _, player in ipairs(Players:GetPlayers()) do
+            if player ~= LP and player.Character then
+                table.insert(filter, player.Character)
+            end
+        end
+    end)
+
+    local origin = hrp.Position
+    local halfY = 1
+    pcall(function() halfY = hrp.Size.Y * 0.5 end)
+    local startY = origin.Y - halfY - 0.1
+    local groundY
+
+    for _ = 1, TP_DOWN_MAX_STEPS do
+        local result = _tpDownRaycast(startY, origin.X, origin.Z, filter)
+        if not result then break end
+
+        local part = result.Instance
+        local skip = false
+        if part then
+            pcall(function()
+                if part:IsA("BasePart") and part.CanCollide == false then
+                    skip = true
+                end
+                local model = part:FindFirstAncestorOfClass("Model")
+                if model and model:FindFirstChildOfClass("Humanoid") then
+                    skip = true
+                end
+            end)
+        else
+            skip = true
+        end
+
+        if skip then
+            if part then table.insert(filter, part) end
+            startY = result.Position.Y - 0.05
+        else
+            groundY = result.Position.Y
+            break
+        end
+    end
+
+    if not groundY then return nil end
+    return groundY + _tpDownStandOffset(hum, hrp), groundY, (origin.Y - groundY)
+end
+
+local function _tpDownResolveY(char, hrp, hum)
+    local ok, y = pcall(_tpDownGetGroundY, char, hrp, hum)
+    if ok and type(y) == "number" then return y, true end
+    return TP_DOWN_FALLBACK_Y, false
 end
 
 local function executeTPDown()
     if dropActive or _G.IsDropping then return end
-    local char = LP.Character
-    if not char then return end
-    local hrp = char:FindFirstChild("HumanoidRootPart")
-    if not hrp then return end
-    local hum = char:FindFirstChildOfClass("Humanoid")
-    if not hum or hum.Health <= 0 or hrp.Anchored or hum.Sit or hum.SeatPart then return end
-    if _G._VynxTPDownMode == "half" then
-        _runTPDownHalf()
-    else
-        _runTPDownFull()
-    end
+    pcall(function()
+        local char = LP.Character
+        if not char then return end
+        local hrp = char:FindFirstChild("HumanoidRootPart")
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if not hrp or not hum or hum.Health <= 0 then return end
+        if hrp.Anchored or hum.Sit or hum.SeatPart then return end
+
+        local targetY = _tpDownResolveY(char, hrp, hum)
+        local _, yaw = hrp.CFrame:ToEulerAnglesYXZ()
+        hrp.CFrame = CFrame.new(hrp.Position.X, targetY, hrp.Position.Z)
+            * CFrame.Angles(0, yaw, 0)
+        hrp.AssemblyLinearVelocity = Vector3.zero
+        hrp.AssemblyAngularVelocity = Vector3.zero
+    end)
 end
 
 function doTpDown()
     executeTPDown()
 end
 
-local _tpAutoConn = RunService.Heartbeat:Connect(function()
+local function _tpDownAutoHeight()
+    return tonumber(_G._VynxAutoTPDownHeightTrigger) or 20
+end
+
+-- Auto TP Down usa la stessa ricerca del terreno: si attiva in aria
+-- quando il personaggio supera l'altezza configurata.
+_tpDownConnect(RunService.Heartbeat, function()
     if _G._VynxAutoTPDownEnabled ~= true then return end
+    if dropActive or _G.IsDropping then return end
+
     local char = LP.Character
     if not char then return end
-    if not _tpIsCarryingBrainrot(char) then return end
-    local root = char:FindFirstChild("HumanoidRootPart")
-    if not root then return end
-    local rp = _RayParams_new()
-    rp.FilterDescendantsInstances = {char}
-    rp.FilterType = Enum.RaycastFilterType.Exclude
-    local hit = workspace:Raycast(root.Position, _V3new(0, -2000, 0), rp)
-    if not hit then return end
-    local trigger = tonumber(_G._VynxAutoTPDownHeightTrigger) or 20
-    if root.Position.Y - hit.Position.Y > trigger then
-        executeTPDown()
-    end
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not hrp or not hum or hum.Health <= 0 then return end
+    if hrp.Anchored or hum.Sit or hum.SeatPart then return end
+    if hum.FloorMaterial ~= Enum.Material.Air then return end
+    if hrp.Position.Y < _tpDownAutoHeight() then return end
+
+    local targetY = _tpDownResolveY(char, hrp, hum)
+    if (hrp.Position.Y - targetY) < 0.75 then return end
+    executeTPDown()
 end)
 
 _G._VynxRunTPDown = executeTPDown
-_G._VynxSetTPDownMode = function(m)
-    _G._VynxTPDownMode = (m == "half") and "half" or "full"
+_G._VynxSetTPDownMode = function(mode)
+    -- Compatibilita' con la vecchia UI Full/Half: ora viene sempre usato
+    -- il terreno reale rilevato dal raycast, come nella logica Violettecc.
+    _G._VynxTPDownMode = (mode == "half") and "half" or "full"
     return _G._VynxTPDownMode
 end
-_G._VynxTPDownIsAutoOn = function() return _G._VynxAutoTPDownEnabled == true end
+_G._VynxTPDownIsAutoOn = function()
+    return _G._VynxAutoTPDownEnabled == true
+end
+
+_G._AdaptRunTPDown = executeTPDown
+_G._AdaptSetTpMode = _G._VynxSetTPDownMode
+_G._AdaptAutoTP = setmetatable({}, {
+    __index = function(_, key)
+        if key == "enabled" then return _G._VynxAutoTPDownEnabled == true end
+        if key == "height" then return _tpDownAutoHeight() end
+        return nil
+    end,
+    __newindex = function(_, key, value)
+        if key == "enabled" then
+            _G._VynxAutoTPDownEnabled = (value == true)
+        elseif key == "height" then
+            _G._VynxAutoTPDownHeightTrigger = tonumber(value) or 20
+        end
+    end,
+})
+_G._AdaptStartAutoTP = function() _G._VynxAutoTPDownEnabled = true end
+_G._AdaptStopAutoTP = function() _G._VynxAutoTPDownEnabled = false end
 
 local _tpDownTick = executeTPDown
-
 local _tpDownHoldConn = nil
 local function startTpDownHold()
     if _tpDownHoldConn then return end
     _tpDownHoldConn = RunService.Heartbeat:Connect(function()
         local entry = KB.TPFloor
         if not entry then return end
-        local kc = entry.gp or entry.kb
-        if not kc then return end
-        if UIS:IsKeyDown(kc) then
+        local keyCode = entry.gp or entry.kb
+        if not keyCode then return end
+        if UIS:IsKeyDown(keyCode) then
             pcall(_tpDownTick)
         end
     end)
 end
 startTpDownHold()
+
+_G._VioletteccTPDownRuntime = {
+    Destroy = function()
+        for _, connection in ipairs(_tpDownConnections) do
+            pcall(function() connection:Disconnect() end)
+        end
+        _tpDownConnections = {}
+        if _tpDownHoldConn then
+            pcall(function() _tpDownHoldConn:Disconnect() end)
+            _tpDownHoldConn = nil
+        end
+        _G._VioletteccTPDownRuntime = nil
+    end,
+}
+end -- scope locale TP Down
+
 local _vyzeAutoSwingLast = 0
 local _vyzeMirrorLast = 0
 local _vyzeMirrorY = {}
@@ -3460,11 +3582,150 @@ function trySwing()
     end)
 end
 
+-- BAT AIMBOT: logica Bypass Violettecc
+-- Ricostruisce la velocita' reale del bersaglio dai campioni di posizione,
+-- evitando di affidarsi ciecamente a AssemblyLinearVelocity quando e' alterata.
+local _vyzeVisAimbot = {
+    track = setmetatable({}, { __mode = "k" }),
+    intended = _V3zero,
+    nextSwingAt = 0,
+    lastClean = 0,
+}
+local VIOLETTE_VIS_SAMPLES = 6
+
+local function _vyzeVisAimbotReset()
+    _vyzeVisAimbot.intended = _V3zero
+    _vyzeVisAimbot.nextSwingAt = 0
+    _vyzeVisAimbot.track = setmetatable({}, { __mode = "k" })
+end
+
+local function _vyzeVisTrueVelocity(targetRoot, now)
+    if not targetRoot or not targetRoot.Parent then return _V3zero end
+
+    local record = _vyzeVisAimbot.track[targetRoot]
+    if not record then
+        record = { samples = {}, velocity = _V3zero, ready = false }
+        _vyzeVisAimbot.track[targetRoot] = record
+    end
+
+    local position = targetRoot.Position
+    local previous = record.samples[#record.samples]
+    if previous then
+        local dt = now - previous.time
+        if dt > 1 / 240 and dt < 0.2 then
+            local raw = (position - previous.position) / dt
+            local clamped = _V3new(
+                _clamp(raw.X, -150, 150),
+                _clamp(raw.Y, -150, 150),
+                _clamp(raw.Z, -150, 150)
+            )
+            if record.ready then
+                record.velocity = record.velocity:Lerp(clamped, 0.5)
+            else
+                record.velocity = clamped
+                record.ready = true
+            end
+        end
+    end
+
+    table.insert(record.samples, { position = position, time = now })
+    while #record.samples > VIOLETTE_VIS_SAMPLES do
+        table.remove(record.samples, 1)
+    end
+    return record.velocity
+end
+
+local function _vyzeVisReadVelocity(targetRoot, now)
+    local raw = targetRoot.AssemblyLinearVelocity
+    local tracked = _vyzeVisTrueVelocity(targetRoot, now)
+
+    if not tracked or tracked.Magnitude < 0.5 then
+        if raw.Magnitude > 400 then return _V3zero end
+        return raw
+    end
+
+    local difference = (raw - tracked).Magnitude
+    local rawMagnitude = raw.Magnitude
+    local trackedMagnitude = tracked.Magnitude
+    if rawMagnitude > 250 then return tracked end
+    if difference > math.max(80, trackedMagnitude * 1.5) then return tracked end
+    return raw
+end
+
+-- Movimento Bypass Violettecc: predizione breve, inseguimento fluido,
+-- controllo dell'orientamento e correzione delle velocita' anomale.
+local function _vyzeStepVisibleBypass(root, hum, targetRoot)
+    local myPosition = root.Position
+    local targetPosition = targetRoot.Position
+    local speed = tonumber(BAT_AIMBOT_SPEED) or 58
+    local now = os.clock()
+
+    if now - _vyzeVisAimbot.lastClean >= 5 then
+        _vyzeVisAimbot.lastClean = now
+        for trackedRoot in pairs(_vyzeVisAimbot.track) do
+            if not trackedRoot.Parent then
+                _vyzeVisAimbot.track[trackedRoot] = nil
+            end
+        end
+    end
+
+    local targetVelocity = _vyzeVisReadVelocity(targetRoot, now)
+    local predictedPosition = targetPosition
+        + targetVelocity * 0.14
+        + targetRoot.CFrame.LookVector * 0.3
+
+    local direction = predictedPosition - myPosition
+    local flatDirection = _V3new(direction.X, 0, direction.Z)
+    if flatDirection.Magnitude > 0.01 then
+        flatDirection = flatDirection.Unit
+    else
+        flatDirection = _V3zero
+    end
+
+    local yVelocity = (targetPosition.Y + 3.7 - myPosition.Y) * 19.5
+        + targetVelocity.Y * 0.8
+    if hum.FloorMaterial ~= Enum.Material.Air then
+        yVelocity = math.max(yVelocity, 13)
+    end
+    yVelocity = _clamp(yVelocity, -70, 110)
+
+    local desiredVelocity = _V3new(
+        flatDirection.X * speed,
+        yVelocity,
+        flatDirection.Z * speed
+    )
+    root.AssemblyLinearVelocity = root.AssemblyLinearVelocity:Lerp(desiredVelocity, 0.8)
+    _vyzeVisAimbot.intended = desiredVelocity
+
+    local predictTime = _clamp(targetVelocity.Magnitude / 150, 0.05, 0.2)
+    local facingPosition = targetPosition + targetVelocity * predictTime
+    if (facingPosition - myPosition).Magnitude > 0.1 then
+        local goalCFrame = _CFlookAt(myPosition, facingPosition)
+        local differenceCFrame = root.CFrame:Inverse() * goalCFrame
+        local rx, ry, rz = differenceCFrame:ToEulerAnglesXYZ()
+        rx = _clamp(rx, -2.5, 2.5)
+        ry = _clamp(ry, -2.5, 2.5)
+        rz = _clamp(rz, -2.5, 2.5)
+        root.AssemblyAngularVelocity = root.CFrame:VectorToWorldSpace(
+            _V3new(rx * 42, ry * 42, rz * 42)
+        )
+    end
+
+    local velocity = root.AssemblyLinearVelocity
+    if math.abs(velocity.X) > 350 or math.abs(velocity.Z) > 350 then
+        root.AssemblyLinearVelocity = _vyzeVisAimbot.intended
+    end
+
+    return (root.Position - targetPosition).Magnitude <= 8
+end
+
 function stopAimbotAdapt()
     if _aimbotConn then
         pcall(function() _aimbotConn:Disconnect() end)
         _aimbotConn = nil
     end
+
+    _vyzeVisAimbotReset()
     local char = LP.Character
     local root = char and char:FindFirstChild("HumanoidRootPart")
     local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -3484,54 +3745,67 @@ end
 
 function startAimbotAdapt()
     if _aimbotConn then return end
+    _vyzeVisAimbotReset()
     _suppressBodyLock()
+
     local hum0 = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
     if hum0 then
         if _prevAutoRotate == nil then _prevAutoRotate = hum0.AutoRotate end
         hum0.AutoRotate = false
     end
-    _aimbotConn = RunService.RenderStepped:Connect(function()
+
+    local noPlayerCollisionAccumulator = 0
+    _aimbotConn = RunService.RenderStepped:Connect(function(dt)
         if not autoBatEnabled then return end
+
+        -- No Player Collision durante il Bat Aimbot: disattiva le collisioni
+        -- delle parti fisiche degli altri personaggi, con aggiornamento limitato.
+        noPlayerCollisionAccumulator = noPlayerCollisionAccumulator + (dt or 0)
+        if noPlayerCollisionAccumulator >= 0.1 then
+            noPlayerCollisionAccumulator = 0
+            local playersNow = _GetPlayersCached()
+            for i = 1, #playersNow do
+                local otherPlayer = playersNow[i]
+                if otherPlayer ~= LP then
+                    local otherCharacter = otherPlayer.Character
+                    if otherCharacter then
+                        local parts = otherCharacter:GetDescendants()
+                        for j = 1, #parts do
+                            local part = parts[j]
+                            if part:IsA("BasePart") and part.CanCollide then
+                                part.CanCollide = false
+                            end
+                        end
+                    end
+                end
+            end
+        end
+
         local char = LP.Character
         if not char then return end
         local root = char:FindFirstChild("HumanoidRootPart")
         local hum = char:FindFirstChildOfClass("Humanoid")
-        if not root or not hum then return end
+        if not root or not hum or hum.Health <= 0 then return end
+
         if not char:FindFirstChildOfClass("Tool") then
             local bat = findBat()
             if bat then pcall(function() hum:EquipTool(bat) end) end
         end
+
         local target = getClosestTarget()
-        if not target then return end
-        local targetVel = target.AssemblyLinearVelocity
-        local myPos = root.Position
-        local targetPos = target.Position
-        local predictPos = targetPos + targetVel * 0.14
-        predictPos = predictPos + target.CFrame.LookVector * 0.3
-        local direction = predictPos - myPos
-        local flatDir = _V3new(direction.X, 0, direction.Z)
-        if flatDir.Magnitude > 0 then flatDir = flatDir.Unit else flatDir = _V3new(0,0,0) end
-        local desiredHeight = targetPos.Y + 3.7
-        local yVel = (desiredHeight - myPos.Y) * 19.5 + targetVel.Y * 0.8
-        if hum.FloorMaterial ~= Enum.Material.Air then yVel = math.max(yVel, 13) end
-        yVel = _clamp(yVel, -70, 110)
-        local desiredVel = _V3new(flatDir.X * BAT_AIMBOT_SPEED, yVel, flatDir.Z * BAT_AIMBOT_SPEED)
-        root.AssemblyLinearVelocity = root.AssemblyLinearVelocity:Lerp(desiredVel, 0.8)
-        local speed3 = targetVel.Magnitude
-        local predictTime = _clamp(speed3 / 150, 0.05, 0.2)
-        local predictedPos = targetPos + targetVel * predictTime
-        local toPredict = predictedPos - myPos
-        if toPredict.Magnitude > 0.1 then
-            local goalCF = _CFlookAt(myPos, predictedPos)
-            local diffCF = root.CFrame:Inverse() * goalCF
-            local rx, ry, rz = diffCF:ToEulerAnglesXYZ()
-            rx = _clamp(rx, -2.5, 2.5)
-            ry = _clamp(ry, -2.5, 2.5)
-            rz = _clamp(rz, -2.5, 2.5)
-            root.AssemblyAngularVelocity = root.CFrame:VectorToWorldSpace(_V3new(rx * 42, ry * 42, rz * 42))
+        if not target then
+            _vyzeVisAimbot.track = setmetatable({}, { __mode = "k" })
+            return
         end
-        local distToTarget = (root.Position - target.Position).Magnitude
-        if distToTarget <= 8 then trySwing() end
+
+        local inRange = _vyzeStepVisibleBypass(root, hum, target)
+        if inRange then
+            local now = os.clock()
+            if now >= _vyzeVisAimbot.nextSwingAt then
+                _vyzeVisAimbot.nextSwingAt = now + 0.15
+                trySwing()
+            end
+        end
     end)
 end
 
@@ -6639,7 +6913,7 @@ function buildGui()
 
     miniBtn = Instance.new("ImageButton", gui)
     miniBtn.Name = "VyzeToggleButton"
-    miniBtn.Size = UDim2.new(0, 180, 0, 54)
+    miniBtn.Size = UDim2.new(0, 135, 0, 40)
     miniBtn.Position = UDim2.new(0, 18, 0, 60)
     miniBtn.BackgroundColor3 = Color3.fromRGB(12, 12, 16)
     miniBtn.BackgroundTransparency = 0.05
@@ -6651,12 +6925,12 @@ function buildGui()
     miniBtn.AutoButtonColor = false
     miniBtn.ZIndex = 20
     miniBtn.Visible = false
-    Instance.new("UICorner", miniBtn).CornerRadius = UDim.new(0, 14)
+    Instance.new("UICorner", miniBtn).CornerRadius = UDim.new(0, 10)
 
     local miniBtnStroke = Instance.new("UIStroke", miniBtn)
     miniBtnStroke.Name = "ToggleStroke"
     miniBtnStroke.Color = Color3.fromRGB(255, 255, 255)
-    miniBtnStroke.Thickness = 1.2
+    miniBtnStroke.Thickness = 1
     miniBtnStroke.Transparency = 0.55
 
     miniBtn.MouseEnter:Connect(function()
