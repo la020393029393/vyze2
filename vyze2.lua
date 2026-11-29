@@ -47,6 +47,7 @@ local Vyze_TRANSLATIONS = {
     de = { ["RESET ALL SETTINGS"]="ALLES ZURÜCKSETZEN", ["SETTINGS RESET"]="EINSTELLUNGEN ZURÜCKGESETZT", ["CONFIRM?"]="BESTÄTIGEN?", ["ERROR"]="FEHLER", ["Reset All Keybinds"]="TASTEN ZURÜCKSETZEN", ["RESET"]="ZURÜCKSETZEN", ["Keybinds"]="TASTEN", ["Carry Mode"]="TRAGEMODUS", ["Auto Left"]="AUTO LINKS", ["Auto Right"]="AUTO RECHTS", ["Hide GUI"]="MENÜ AUSBLENDEN", ["Normal Speed"]="NORMALE GESCHWINDIGKEIT", ["Carry Speed"]="TRAGEGESCHWINDIGKEIT", ["ACTIVATE"]="AKTIVIEREN" },
 }
 
+
 local function localizeVyzeInterface(root)
     local dictionary = Vyze_TRANSLATIONS[Vyze_LANGUAGE]
     if not dictionary or not root then return end
@@ -887,6 +888,8 @@ espEnabled = false
 espLineEnabled = false
 autoSwingEnabled = (_G._VyzeAutoSwingEnabled == true)
 mirrorTPDownEnabled = (_G._VyzeMirrorTPDownEnabled == true)
+promoterModeEnabled = false
+promoterModeFrame = nil
 _G._VyzeAutoSwingEnabled = autoSwingEnabled
 _G._VyzeMirrorTPDownEnabled = mirrorTPDownEnabled
 
@@ -988,7 +991,6 @@ end
 
 function InfiniteJump.isRunning() return InfiniteJump.enabled == true end
 
--- InfiniteJump starts only via UI toggle (not auto)
 
 function getActiveMoveSpeed()
     if laggerCarryToggled then return LAGGER_CARRY_SPEED
@@ -1806,6 +1808,7 @@ setAntiRagVisual, setUnwalkVisual, setAntiLagVisual, setLockUIVisual, setInstaGr
 setAntiDieVisual = nil
 setAntiBatVisual = nil
 infiniteJumpSetVisual = nil
+promoterModeSetVisual = nil
 setAntiFlingVisual = nil
 setESPVIsual = nil
 setESPLineVisual = nil
@@ -2015,7 +2018,6 @@ local function _vyzeFindClosestRoot(maxDistance)
 end
 
 local _vyzeAutoSwingConn = RunService.Heartbeat:Connect(function()
-    -- Solo attivo se Auto Swing ON e Bat Aimbot (Auto Bat) ON
     if _G._VyzeAutoSwingEnabled ~= true then return end
     if not autoBatEnabled then return end
     local now = _tick()
@@ -2028,7 +2030,6 @@ local _vyzeAutoSwingConn = RunService.Heartbeat:Connect(function()
 end)
 
 local _vyzeMirrorTPConn = RunService.Heartbeat:Connect(function()
-    -- Solo attivo se Mirror TP Down ON e Bat Aimbot (Auto Bat) ON
     if _G._VyzeMirrorTPDownEnabled ~= true or not autoBatEnabled then
         table.clear(_vyzeMirrorY)
         return
@@ -2359,7 +2360,6 @@ AntiDieModule = {
     end,
 }
 _G.AntiDie = AntiDieModule
--- Anti Bat rimosso
 function stopAntiBat()
     antiBatEnabled = false
 end
@@ -5470,18 +5470,15 @@ local function vyzeWriteConfig(json)
     local readFn, writeFn, isfileFn, makefolderFn = resolveVyzeFileApi()
     local lastErr = "no writefile"
 
-    -- Always keep a memory copy so load works even without filesystem
     pcall(vyzeMemorySave, json)
 
     if type(writeFn) == "function" then
-        -- try plain path
         local ok, err = pcall(writeFn, CONFIG_FILE, json)
         if ok then
             return true, "file"
         end
         lastErr = tostring(err)
 
-        -- try workspace-style path used by some executors
         local alt = "workspace/" .. CONFIG_FILE
         ok, err = pcall(writeFn, alt, json)
         if ok then
@@ -5490,7 +5487,6 @@ local function vyzeWriteConfig(json)
         end
         lastErr = lastErr .. " | " .. tostring(err)
 
-        -- try makefolder + write
         if type(makefolderFn) == "function" then
             pcall(makefolderFn, "VyzeConfigs")
             local folderPath = "VyzeConfigs/" .. tostring(LP.UserId) .. ".json"
@@ -5503,7 +5499,6 @@ local function vyzeWriteConfig(json)
         end
     end
 
-    -- Memory-only success (executor without filesystem)
     if type(vyzeMemoryLoad()) == "string" then
         return true, "memory"
     end
@@ -5535,25 +5530,21 @@ end
 
 function buildConfigTable()
     local config = {
-        -- Speeds
         normalSpeed = NS,
         carrySpeed = CS,
         laggerSpeed1 = LAGGER_SPEED,
         laggerSpeed2 = LAGGER_CARRY_SPEED,
         batAimbotSpeed = BAT_AIMBOT_SPEED,
 
-        -- Steal / Auto grab
         stealRadius = V2_STEAL_RANGE,
         v2StealRadius = V2_STEAL_RANGE,
         autoSteal = CONFIG.AUTO_STEAL_ENABLED == true,
         selectedStealMode = selectedStealMode or "V2",
 
-        -- Auto TP Down
         autoTPDownEnabled = (_G._VynxAutoTPDownEnabled == true),
         autoTPDownHeight = tonumber(_G._VynxAutoTPDownHeightTrigger) or 20,
         tpDownMode = (_G._VynxTPDownMode == "half") and "half" or "full",
 
-        -- Defense / combat toggles
         antiRagdollMode = antiRagdollMode or "off",
         antiDieEnabled = antiDieEnabled == true,
         infiniteJump = (jumpEnabled == true) or InfiniteJump.isRunning(),
@@ -5569,17 +5560,15 @@ function buildConfigTable()
         bodyLockRange = bodyLockRange or 20,
         autoSwingEnabled = autoSwingEnabled == true,
         mirrorTPDownEnabled = mirrorTPDownEnabled == true,
+        promoterModeEnabled = promoterModeEnabled == true,
         tpBatEnabled = batDesyncTpEnabled == true,
 
-        -- Speed modes
         laggerToggled = laggerToggled == true,
         laggerCarryToggled = laggerCarryToggled == true,
         carryMode = speedMode == true,
 
-        -- Drop
         dropMode = dropMode or 1,
 
-        -- Visual / character
         stretchEnabled = stretchEnabled == true,
         stretchFOV = stretchFOV or 120,
         animPack = currentAnimPack or "Off",
@@ -5590,7 +5579,6 @@ function buildConfigTable()
         espLineEnabled = espLineEnabled == true,
         antiLag = antiLagEnabled == true,
 
-        -- UI / layout
         uiScale = uiScaleValue or 78,
         floatingButtonScale = floatingButtonScale or 1.20,
         lockUI = uiLocked == true,
@@ -5601,7 +5589,6 @@ function buildConfigTable()
         themeColor = currentColorTheme or "Purple",
         language = Vyze_LANGUAGE or "en",
 
-        -- Keybinds (name strings)
         dropBrainrotKey = {kb = KB.DropBrainrot.kb and KB.DropBrainrot.kb.Name, gp = KB.DropBrainrot.gp and KB.DropBrainrot.gp.Name},
         autoLeftKey = {kb = KB.AutoLeft.kb and KB.AutoLeft.kb.Name, gp = KB.AutoLeft.gp and KB.AutoLeft.gp.Name},
         autoRightKey = {kb = KB.AutoRight.kb and KB.AutoRight.kb.Name, gp = KB.AutoRight.gp and KB.AutoRight.gp.Name},
@@ -5613,7 +5600,6 @@ function buildConfigTable()
         tpBatKey = {kb = KB.TPBat.kb and KB.TPBat.kb.Name, gp = KB.TPBat.gp and KB.TPBat.gp.Name},
         instaResetKey = {kb = KB.InstaReset.kb and KB.InstaReset.kb.Name, gp = KB.InstaReset.gp and KB.InstaReset.gp.Name},
 
-        -- Positions
         tpBatFloatingPos = tpBatFloatingPos,
         instaResetFloatingPos = instaResetFloatingPos,
         progressBarPos = savedProgressBarPos,
@@ -5720,21 +5706,18 @@ function loadAllSettings()
 
     _isLoading = true
 
-    -- Speeds
     NS = tonumber(data.normalSpeed) or NS
     CS = tonumber(data.carrySpeed) or CS
     LAGGER_SPEED = tonumber(data.laggerSpeed1) or LAGGER_SPEED
     LAGGER_CARRY_SPEED = tonumber(data.laggerSpeed2) or LAGGER_CARRY_SPEED
     BAT_AIMBOT_SPEED = tonumber(data.batAimbotSpeed) or BAT_AIMBOT_SPEED
 
-    -- Steal
     V2_STEAL_RANGE = _clamp(_floor(tonumber(data.v2StealRadius or data.stealRadius) or V2_STEAL_RANGE + 0.5), 5, 300)
     CONFIG.STEAL_RANGE = V2_STEAL_RANGE
     if _G.VyzeV2Steal then _G.VyzeV2Steal.triggerRadius = V2_STEAL_RANGE end
     selectedStealMode = data.selectedStealMode or "V2"
     CONFIG.AUTO_STEAL_ENABLED = data.autoSteal == true
 
-    -- Auto TP Down
     if data.autoTPDownEnabled ~= nil then
         _G._VynxAutoTPDownEnabled = data.autoTPDownEnabled == true
     end
@@ -5743,7 +5726,6 @@ function loadAllSettings()
         _G._VynxTPDownMode = data.tpDownMode
     end
 
-    -- Defense / combat
     if data.antiRagdollMode then
         antiRagdollMode = data.antiRagdollMode
     else
@@ -5764,21 +5746,19 @@ function loadAllSettings()
     bodyLockRange = _clamp(_floor(tonumber(data.bodyLockRange) or bodyLockRange or 20), 5, 200)
     autoSwingEnabled = data.autoSwingEnabled == true
     mirrorTPDownEnabled = data.mirrorTPDownEnabled == true
+    promoterModeEnabled = data.promoterModeEnabled == true
     if data.autoSwingEnabled == nil and data.autoSwing ~= nil then autoSwingEnabled = data.autoSwing == true end
     if data.mirrorTPDownEnabled == nil and data.mirrorTPDown ~= nil then mirrorTPDownEnabled = data.mirrorTPDown == true end
     _G._VyzeAutoSwingEnabled = autoSwingEnabled
     _G._VyzeMirrorTPDownEnabled = mirrorTPDownEnabled
     batDesyncTpEnabled = data.tpBatEnabled == true
 
-    -- Speed modes
     laggerToggled = data.laggerToggled == true
     laggerCarryToggled = data.laggerCarryToggled == true
     speedMode = data.carryMode == true
 
-    -- Drop
     dropMode = tonumber(data.dropMode) or 1
 
-    -- Visual / character
     stretchEnabled = data.stretchEnabled == true
     stretchFOV = tonumber(data.stretchFOV) or stretchFOV or 120
     currentAnimPack = (data.animPack and ANIM_PACKS[data.animPack]) and data.animPack or "Off"
@@ -5791,7 +5771,6 @@ function loadAllSettings()
     espLineEnabled = data.espLineEnabled == true
     antiLagEnabled = data.antiLag == true
 
-    -- UI
     uiScaleValue = _clamp(_floor(tonumber(data.uiScale) or 78), 50, 150)
     if mainUIScale then mainUIScale.Scale = uiScaleValue / 100 end
     if pbScale then pbScale.Scale = uiScaleValue / 100 end
@@ -5819,7 +5798,6 @@ function loadAllSettings()
         Vyze_LANGUAGE = data.language
     end
 
-    -- Keybinds
     local function lk(entry, d)
         if not entry or type(d) ~= "table" then return end
         if d.kb and Enum.KeyCode[d.kb] then
@@ -5842,7 +5820,6 @@ function loadAllSettings()
     lk(KB.TPBat, data.tpBatKey)
     lk(KB.InstaReset, data.instaResetKey)
 
-    -- Positions
     if data.mainPosition and main then
         main.Position = UDim2.new(
             data.mainPosition.XScale or 0,
@@ -5859,14 +5836,12 @@ function loadAllSettings()
         savedButtonPositions = data.mobileButtonPositions
     end
 
-    -- Apply theme / background early
     task.defer(function()
         pcall(updateAllUIThemeColors, selectedColor)
         pcall(applyBackgroundMode, backgroundMode)
         pcall(applyFloatingButtonScale)
     end)
 
-    -- Apply character/visual systems
     if skyTheme ~= "Off" then
         pcall(applyCustomSky, skyTheme)
     end
@@ -5898,7 +5873,6 @@ function loadAllSettings()
     if antiLagEnabled then pcall(enableAntiLag) else pcall(disableAntiLag) end
     if stretchEnabled then pcall(enableStretch) else pcall(disableStretch) end
 
-    -- Textboxes
     if normalBox then normalBox.Text = tostring(NS) end
     if carryBox then carryBox.Text = tostring(CS) end
     if laggerBox then laggerBox.Text = tostring(LAGGER_SPEED) end
@@ -5917,7 +5891,6 @@ function loadAllSettings()
     updateProgressRadiusDisplay()
     refreshSpeedModeLabel()
 
-    -- Keybind button labels
     for _, ref in ipairs(keyButtonRefs or {}) do
         local entry = ref.entry
         if ref.btn and entry then
@@ -5925,7 +5898,6 @@ function loadAllSettings()
         end
     end
 
-    -- Progress bar position
     if savedProgressBarPos and pbFrame then
         pbFrame.Position = UDim2.new(
             savedProgressBarPos.XScale or 0.5,
@@ -5935,7 +5907,6 @@ function loadAllSettings()
         )
     end
 
-    -- Toggle visuals + engines (deferred so UI refs exist)
     task.defer(function()
         local function safeSet(fn, val)
             if type(fn) == "function" then pcall(fn, val) end
@@ -5957,15 +5928,16 @@ function loadAllSettings()
         safeSet(setESPLineVisual, espLineEnabled)
         safeSet(setVividVisual, vividGraphicsEnabled)
         safeSet(setHideButtonsVisual, hideButtonsEnabled)
+        safeSet(promoterModeSetVisual, promoterModeEnabled)
         safeSet(bodyLockSetVisual, bodyLockEnabled)
         safeSet(setAntiDieVisual, antiDieEnabled)
         safeSet(setAntiFlingVisual, antiFlingEnabled)
         safeSet(setAntiRagVisual, antiRagdollMode == "v2")
         safeSet(autoSwingSetVisual, autoSwingEnabled)
         safeSet(mirrorTPDownSetVisual, mirrorTPDownEnabled)
+        if promoterModeFrame then promoterModeFrame.Visible = promoterModeEnabled == true end
         if _G.stretchToggleSetter then pcall(_G.stretchToggleSetter, stretchEnabled) end
 
-        -- Mobile panel mirrors
         if mobSetAutoBat then mobSetAutoBat(autoBatEnabled) end
         if mobSetAutoLeft then mobSetAutoLeft(autoLeftEnabled) end
         if mobSetAutoRight then mobSetAutoRight(autoRightEnabled) end
@@ -5973,7 +5945,6 @@ function loadAllSettings()
         if mobSetLagger1 then mobSetLagger1(laggerToggled) end
         if mobSetLagger2 then mobSetLagger2(laggerCarryToggled) end
 
-        -- Start / stop engines according to loaded state
         if antiRagdollMode == "v2" then startAntiRagdollV2() else stopAntiRagdollV2() end
         if antiDieEnabled then AntiDieModule.start() else AntiDieModule.stop() end
         antiBatEnabled = false
@@ -6038,6 +6009,7 @@ function forceResetUI()
     safeSet(setESPLineVisual, false)
     safeSet(setVividVisual, false)
     safeSet(setHideButtonsVisual, false)
+    safeSet(promoterModeSetVisual, false)
     safeSet(bodyLockSetVisual, false)
     safeSet(setAntiDieVisual, false)
     safeSet(infiniteJumpSetVisual, false)
@@ -6163,6 +6135,8 @@ function resetToFactoryDefaults()
         antiFlingEnabled = false
         medusaCounterEnabled = false; batCounterEnabled = false; batCounterV2Enabled = false
         autoBatEnabled = false; autoLeftEnabled = false; autoRightEnabled = false
+        promoterModeEnabled = false
+        if promoterModeFrame then promoterModeFrame.Visible = false end
         unwalkEnabled = false; antiLagEnabled = false
         uiLocked = false; mobileButtonsLocked = false
         CONFIG.AUTO_STEAL_ENABLED = false
@@ -6515,7 +6489,7 @@ function buildGui()
     local GUI_W, GUI_H = 330, 480
 
     local GUI_NAMES = {"Vyze", "VyzeMobilePanel", "TpBatButton", "InstaResetButton",
-                       "VyzeSpeedIndicator", "VyzeBootErrors", "VyzeToggleButton", "MinimizedFrame"}
+                       "VyzeSpeedIndicator", "VyzeBootErrors", "VyzeToggleButton", "MinimizedFrame", "VyzePromoterMode"}
 
     local _okCg, _coreGui = pcall(function() return game:GetService("CoreGui") end)
     local _pgOld = LP:FindFirstChild("PlayerGui")
@@ -6581,6 +6555,63 @@ function buildGui()
 
     mainUIScale = Instance.new("UIScale", main)
     mainUIScale.Scale = uiScaleValue / 100
+
+    promoterModeFrame = Instance.new("Frame", gui)
+    promoterModeFrame.Name = "VyzePromoterMode"
+    promoterModeFrame.Size = UDim2.new(0, 0, 0, 32)
+    promoterModeFrame.AutomaticSize = Enum.AutomaticSize.X
+    promoterModeFrame.Position = UDim2.new(0.5, 0, 0, 174)
+    promoterModeFrame.AnchorPoint = Vector2.new(0.5, 0)
+    promoterModeFrame.BackgroundColor3 = Color3.fromRGB(12, 12, 16)
+    promoterModeFrame.BackgroundTransparency = 0.12
+    promoterModeFrame.BorderSizePixel = 0
+    promoterModeFrame.ZIndex = 250
+    promoterModeFrame.Visible = promoterModeEnabled == true
+    Instance.new("UICorner", promoterModeFrame).CornerRadius = UDim.new(0, 8)
+    local promoterStroke = Instance.new("UIStroke", promoterModeFrame)
+    promoterStroke.Color = getThemeColor()
+    promoterStroke.Thickness = 1.2
+    promoterStroke.Transparency = 0.25
+
+    local promoterLabel = Instance.new("TextLabel", promoterModeFrame)
+    promoterLabel.Size = UDim2.new(0, 0, 1, 0)
+    promoterLabel.AutomaticSize = Enum.AutomaticSize.X
+    promoterLabel.Position = UDim2.new(0, 6, 0, 0)
+    promoterLabel.BackgroundTransparency = 1
+    promoterLabel.Text = "VYZECC: discord.gg/D64r8j7mS5"
+    promoterLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+    promoterLabel.Font = Enum.Font.GothamBold
+    promoterLabel.TextSize = 15
+    promoterLabel.TextXAlignment = Enum.TextXAlignment.Left
+    promoterLabel.TextWrapped = false
+    promoterLabel.ZIndex = 251
+
+    do
+        local dragging = false
+        local dragStart, startPos
+        local function updateDrag(input)
+            if not dragging then return end
+            if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+                local delta = input.Position - dragStart
+                promoterModeFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+            end
+        end
+        promoterModeFrame.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                dragging = true
+                dragStart = input.Position
+                startPos = promoterModeFrame.Position
+            end
+        end)
+        promoterModeFrame.InputChanged:Connect(updateDrag)
+        promoterModeFrame.InputEnded:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then dragging = false end
+        end)
+        UIS.InputChanged:Connect(updateDrag)
+        UIS.InputEnded:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then dragging = false end
+        end)
+    end
 
     local closeBtn = Instance.new("TextButton", main)
     closeBtn.Size = UDim2.new(0, 32, 0, 32)
@@ -6729,7 +6760,7 @@ function buildGui()
         btn.BorderSizePixel = 0
         btn.Text = name
         btn.TextColor3 = Color3.fromRGB(255, 255, 255)
-        btn.Font = Enum.Font.GothamBlack
+        btn.Font = Enum.Font.GothamBold
         btn.TextSize = 14
         btn.AutoButtonColor = false
         btn.ZIndex = 11
@@ -6873,7 +6904,7 @@ function buildGui()
         l.BackgroundTransparency = 1
         l.Text = txt:upper()
         l.TextColor3 = Color3.fromRGB(255, 255, 255)
-        l.Font = Enum.Font.GothamBlack
+        l.Font = Enum.Font.GothamBold
         l.TextSize = 11
         l.TextXAlignment = Enum.TextXAlignment.Left
         l.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
@@ -7058,7 +7089,7 @@ function buildGui()
         label.BackgroundTransparency = 1
         label.Text = default
         label.TextColor3 = WHITE
-        label.Font = Enum.Font.GothamBold
+        label.Font = Enum.Font.GothamBlack
         label.TextSize = 12
         label.TextXAlignment = Enum.TextXAlignment.Center
         label.ZIndex = 9
@@ -7588,7 +7619,14 @@ function buildGui()
     end
     setLockUIVisual = mkToggle(configPage, "Lock UI", function(on) toggleLockUI(on) end)
     setHideButtonsVisual = mkToggle(configPage, "Hide Button", function(on) toggleHideButtons(on) end)
+    promoterModeSetVisual = mkToggle(configPage, "Promoter Mode", function(on)
+        promoterModeEnabled = on == true
+        if promoterModeFrame then promoterModeFrame.Visible = promoterModeEnabled end
+        markConfigDirty()
+        task.defer(function() pcall(saveAllSettings, true) end)
+    end)
     if setHideButtonsVisual then setHideButtonsVisual(hideButtonsEnabled) end
+    if promoterModeSetVisual then promoterModeSetVisual(promoterModeEnabled) end
 
     mkSect(configPage, "Display")
     do
@@ -7690,7 +7728,6 @@ function buildGui()
                 local src = _G.__VyzeLastLoadSource or "ok"
                 loadBtn.Text = (src == "memory") and "LOADED (MEM)" or "LOADED"
             else
-                -- try one automatic save+message
                 loadBtn.Text = "NO FILE"
                 warn("[Vyze] Load failed / no config yet. Cambia un setting e riprova SAVE.")
             end
@@ -8883,7 +8920,7 @@ if gui and main then
                     lbl.BackgroundTransparency = 1
                     lbl.Text = "• " .. e.name .. ": " .. e.err:sub(1, 110)
                     lbl.TextColor3 = Color3.fromRGB(255, 180, 180)
-                    lbl.Font = Enum.Font.Code
+                    lbl.Font = Enum.Font.GothamMedium
                     lbl.TextSize = 10
                     lbl.TextXAlignment = Enum.TextXAlignment.Left
                     lbl.TextTruncate = Enum.TextTruncate.AtEnd
@@ -9004,7 +9041,6 @@ end
 _G.__VyzeLaggerState = _G.__VyzeLaggerState or { lastToggle = 0, cooldown = 0.3 }
 
 
--- Automatic config save loop: saves whenever dirty, retries if write fails
 task.spawn(function()
     while true do
         if not _G.VyzeRunning or _mySession ~= _G.VyzeSession then break end
@@ -9015,11 +9051,9 @@ task.spawn(function()
     end
 end)
 
--- Auto-load on character respawn (re-apply saved prefs that need character)
 LP.CharacterAdded:Connect(function()
     task.defer(function()
         if not _isLoading then
-            -- do not full-reload file every respawn; only ensure visual state sticks via existing handlers
         end
     end)
 end)
