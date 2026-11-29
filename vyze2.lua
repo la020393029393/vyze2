@@ -6520,6 +6520,8 @@ function buildGui()
     main.BackgroundTransparency = 1
     main.BorderSizePixel = 0
     main.ClipsDescendants = true
+    main.Active = true
+    drag(main, 80)
     Instance.new("UICorner", main).CornerRadius = UDim.new(0, 18)
 
     local scriptHeader = Instance.new("Frame", main)
